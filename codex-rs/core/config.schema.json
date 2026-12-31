@@ -4634,6 +4634,13 @@
             "responses"
           ],
           "type": "string"
+        },
+        {
+          "description": "The chat-completions API exposed by `/v1/chat/completions`.",
+          "enum": [
+            "chat"
+          ],
+          "type": "string"
         }
       ]
     },

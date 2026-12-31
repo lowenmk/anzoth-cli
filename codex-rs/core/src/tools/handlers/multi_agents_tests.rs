@@ -24,10 +24,15 @@ use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_model_provider::create_model_provider;
 use codex_model_provider_info::built_in_model_providers;
+use codex_models_manager::manager::SharedModelsManager;
+use codex_models_manager::manager::StaticModelsManager;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::ServiceTier;
+use codex_protocol::openai_models::ModelServiceTier;
+use codex_protocol::openai_models::ModelVisibility;
+use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
@@ -46,6 +51,7 @@ use codex_protocol::protocol::FileSystemSandboxEntry;
 use codex_protocol::protocol::FileSystemSandboxPolicy;
 use codex_protocol::protocol::InitialHistory;
 use codex_protocol::protocol::InterAgentCommunication;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::NetworkSandboxPolicy;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::RolloutItem;
@@ -99,10 +105,49 @@ fn parse_agent_id(id: &str) -> ThreadId {
     ThreadId::from_string(id).expect("agent id should be valid")
 }
 
+async fn make_session_and_context_with_service_tier_models() ->
+    (crate::session::session::Session, TurnContext)
+{
+    let (mut session, turn) = make_session_and_context().await;
+    let mut supported_model = turn.model_info.clone();
+    supported_model.slug = "gpt-5.4".to_string();
+    supported_model.display_name = supported_model.slug.clone();
+    supported_model.visibility = ModelVisibility::List;
+    supported_model.service_tiers = vec![ModelServiceTier {
+        id: ServiceTier::Fast.request_value().to_string(),
+        name: "Fast".to_string(),
+        description: "Test-only supported service tier".to_string(),
+    }];
+    let mut unsupported_model = supported_model.clone();
+    unsupported_model.slug = "gpt-5.4-mini".to_string();
+    unsupported_model.display_name = unsupported_model.slug.clone();
+    unsupported_model.service_tiers.clear();
+
+    let auth_manager = Arc::clone(&session.services.auth_manager);
+    session.services.models_manager = Arc::new(StaticModelsManager::new(
+        Some(auth_manager),
+        ModelsResponse {
+            models: vec![supported_model, unsupported_model],
+        },
+    ));
+    let turn = turn
+        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
+        .await;
+    (session, turn)
+}
+
 fn thread_manager() -> ThreadManager {
     ThreadManager::with_models_provider_for_tests(
         CodexAuth::from_api_key("dummy"),
         built_in_model_providers(/* openai_base_url */ /*openai_base_url*/ None)["openai"].clone(),
+    )
+}
+
+fn thread_manager_with_models_manager(models_manager: SharedModelsManager) -> ThreadManager {
+    ThreadManager::with_models_manager_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        built_in_model_providers(/* openai_base_url */ None)["openai"].clone(),
+        models_manager,
     )
 }
 
@@ -392,7 +437,22 @@ async fn multi_agent_v2_spawn_fork_turns_all_rejects_agent_type_override() {
 
 #[tokio::test]
 async fn multi_agent_v2_spawn_rejects_child_model_from_different_backend() {
-    let (session, mut turn) = make_session_and_context().await;
+    let (mut session, mut turn) = make_session_and_context().await;
+    let mut sol_model = turn.model_info.clone();
+    sol_model.slug = "gpt-5.6-sol".to_string();
+    sol_model.display_name = sol_model.slug.clone();
+    sol_model.visibility = ModelVisibility::List;
+    sol_model.multi_agent_version = Some(MultiAgentVersion::V2);
+    let mut terra_model = sol_model.clone();
+    terra_model.slug = "gpt-5.6-terra".to_string();
+    terra_model.display_name = terra_model.slug.clone();
+    let auth_manager = Arc::clone(&session.services.auth_manager);
+    session.services.models_manager = Arc::new(StaticModelsManager::new(
+        Some(auth_manager),
+        ModelsResponse {
+            models: vec![sol_model, terra_model],
+        },
+    ));
     let mut config = (*turn.config).clone();
     config
         .features
@@ -433,8 +493,10 @@ async fn spawn_agent_service_tier_override_validates_the_effective_child_model()
     }
 
     {
-        let (mut session, turn) = make_session_and_context().await;
-        let manager = thread_manager();
+        let (mut session, turn) = make_session_and_context_with_service_tier_models().await;
+        let manager = thread_manager_with_models_manager(Arc::clone(
+            &session.services.models_manager,
+        ));
         let root = manager
             .start_thread((*turn.config).clone())
             .await
@@ -472,7 +534,7 @@ async fn spawn_agent_service_tier_override_validates_the_effective_child_model()
     }
 
     {
-        let (session, turn) = make_session_and_context().await;
+        let (session, turn) = make_session_and_context_with_service_tier_models().await;
         let err = SpawnAgentHandler::default()
             .handle(invocation(
                 Arc::new(session),
@@ -498,7 +560,7 @@ async fn spawn_agent_service_tier_override_validates_the_effective_child_model()
     }
 
     {
-        let (session, turn) = make_session_and_context().await;
+        let (session, turn) = make_session_and_context_with_service_tier_models().await;
         let err = SpawnAgentHandler::default()
             .handle(invocation(
                 Arc::new(session),
@@ -532,14 +594,13 @@ async fn spawn_agent_service_tier_inheritance_preserves_supported_or_configured_
     }
 
     {
-        let (mut session, turn) = make_session_and_context().await;
-        let mut turn = turn
-            .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-            .await;
+        let (mut session, mut turn) = make_session_and_context_with_service_tier_models().await;
         let mut config = (*turn.config).clone();
         config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
         turn.config = Arc::new(config);
-        let manager = thread_manager();
+        let manager = thread_manager_with_models_manager(Arc::clone(
+            &session.services.models_manager,
+        ));
         let root = manager
             .start_thread((*turn.config).clone())
             .await
@@ -573,14 +634,13 @@ async fn spawn_agent_service_tier_inheritance_preserves_supported_or_configured_
     }
 
     {
-        let (mut session, turn) = make_session_and_context().await;
-        let mut turn = turn
-            .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-            .await;
+        let (mut session, mut turn) = make_session_and_context_with_service_tier_models().await;
         let mut config = (*turn.config).clone();
         config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
         turn.config = Arc::new(config);
-        let manager = thread_manager();
+        let manager = thread_manager_with_models_manager(Arc::clone(
+            &session.services.models_manager,
+        ));
         let root = manager
             .start_thread((*turn.config).clone())
             .await
@@ -614,7 +674,7 @@ async fn spawn_agent_service_tier_inheritance_preserves_supported_or_configured_
     }
 
     {
-        let (mut session, mut turn) = make_session_and_context().await;
+        let (mut session, mut turn) = make_session_and_context_with_service_tier_models().await;
         tokio::fs::create_dir_all(&turn.config.codex_home)
             .await
             .expect("codex home should be created");
@@ -643,7 +703,9 @@ service_tier = "priority"
             },
         );
         turn.config = Arc::new(config);
-        let manager = thread_manager();
+        let manager = thread_manager_with_models_manager(Arc::clone(
+            &session.services.models_manager,
+        ));
         let root = manager
             .start_thread((*turn.config).clone())
             .await
@@ -687,10 +749,7 @@ async fn spawn_agent_role_service_tier_falls_back_to_supported_parent_tier() {
         agent_id: String,
     }
 
-    let (mut session, turn) = make_session_and_context().await;
-    let mut turn = turn
-        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-        .await;
+    let (mut session, mut turn) = make_session_and_context_with_service_tier_models().await;
     tokio::fs::create_dir_all(&turn.config.codex_home)
         .await
         .expect("codex home should be created");
@@ -716,7 +775,9 @@ service_tier = "turbo"
         },
     );
     turn.config = Arc::new(config);
-    let manager = thread_manager();
+    let manager = thread_manager_with_models_manager(Arc::clone(
+        &session.services.models_manager,
+    ));
     let root = manager
         .start_thread((*turn.config).clone())
         .await
@@ -754,7 +815,7 @@ service_tier = "turbo"
 
 #[tokio::test]
 async fn spawn_agent_role_service_tier_does_not_hide_invalid_spawn_request() {
-    let (session, mut turn) = make_session_and_context().await;
+    let (session, mut turn) = make_session_and_context_with_service_tier_models().await;
     tokio::fs::create_dir_all(&turn.config.codex_home)
         .await
         .expect("codex home should be created");
@@ -809,11 +870,10 @@ async fn spawn_agent_full_history_fork_accepts_explicit_service_tier() {
         agent_id: String,
     }
 
-    let (mut session, turn) = make_session_and_context().await;
-    let turn = turn
-        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-        .await;
-    let manager = thread_manager();
+    let (mut session, turn) = make_session_and_context_with_service_tier_models().await;
+    let manager = thread_manager_with_models_manager(Arc::clone(
+        &session.services.models_manager,
+    ));
     let root = manager
         .start_thread((*turn.config).clone())
         .await
@@ -857,17 +917,16 @@ async fn multi_agent_v2_full_history_fork_accepts_explicit_service_tier() {
         task_name: String,
     }
 
-    let (mut session, turn) = make_session_and_context().await;
-    let mut turn = turn
-        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
-        .await;
+    let (mut session, mut turn) = make_session_and_context_with_service_tier_models().await;
     let mut config = (*turn.config).clone();
     config
         .features
         .enable(Feature::MultiAgentV2)
         .expect("test config should allow feature update");
     set_turn_config(&mut turn, config);
-    let manager = thread_manager();
+    let manager = thread_manager_with_models_manager(Arc::clone(
+        &session.services.models_manager,
+    ));
     let root = manager
         .start_thread((*turn.config).clone())
         .await

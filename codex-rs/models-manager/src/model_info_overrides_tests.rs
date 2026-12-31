@@ -1,5 +1,7 @@
 use crate::ModelsManagerConfig;
 use crate::manager::ModelsManager;
+use crate::model_info::with_config_overrides;
+use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::TruncationPolicyConfig;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -40,6 +42,30 @@ async fn offline_model_info_with_tool_output_override() {
 
     assert_eq!(
         model_info.truncation_policy,
+        TruncationPolicyConfig::bytes(/*limit*/ 492)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_output_override_preserves_token_truncation_mode() {
+    let codex_home = TempDir::new().expect("create temp dir");
+    let manager = openai_manager_for_tests(
+        codex_home.path().to_path_buf(),
+        TestModelsEndpoint::new(Vec::new()),
+    );
+    let mut model_info: ModelInfo = manager
+        .get_model_info("gpt-5.4", &ModelsManagerConfig::default())
+        .await;
+    model_info.truncation_policy = TruncationPolicyConfig::tokens(/*limit*/ 10_000);
+
+    let config = ModelsManagerConfig {
+        tool_output_token_limit: Some(123),
+        ..Default::default()
+    };
+    let updated = with_config_overrides(model_info, &config);
+
+    assert_eq!(
+        updated.truncation_policy,
         TruncationPolicyConfig::tokens(/*limit*/ 123)
     );
 }

@@ -27,8 +27,8 @@ use codex_features::Feature;
 use codex_model_provider::create_model_provider;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_4_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
+use codex_model_provider_info::ANZOTH_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
-use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::manager::StaticModelsManager;
 use codex_network_proxy::NetworkProxyConfig;
 use codex_protocol::ThreadId;
@@ -1447,7 +1447,32 @@ async fn guardian_request_model_for_auto_review(
 
     let (mut session, mut turn) = guardian_test_session_and_turn(&server).await;
     match catalog {
-        GuardianTestCatalog::Bundled => {}
+        GuardianTestCatalog::Bundled => {
+            // Keep this provider-independent selection test deterministic even
+            // when the active Anzoth catalog does not advertise its preferred
+            // guardian alias. These are test-only aliases cloned from the
+            // parent model's metadata; production discovery is untouched.
+            let mut models = codex_models_manager::bundled_models_response()?.models;
+            for slug in [
+                turn.provider.approval_review_preferred_model().to_string(),
+                auto_review_model_override.clone().unwrap_or_default(),
+            ] {
+                if !slug.is_empty() && !models.iter().any(|model| model.slug == slug) {
+                    let mut model = turn.model_info.clone();
+                    model.slug = slug.clone();
+                    model.display_name = slug;
+                    models.push(model);
+                }
+            }
+            let auth_manager = Arc::clone(&session.services.auth_manager);
+            Arc::get_mut(&mut session)
+                .expect("session should be unique")
+                .services
+                .models_manager = Arc::new(StaticModelsManager::new(
+                Some(auth_manager),
+                ModelsResponse { models },
+            ));
+        }
         GuardianTestCatalog::ParentOnly => {
             let parent_model = turn.model_info.clone();
             let auth_manager = Arc::clone(&session.services.auth_manager);
@@ -1542,7 +1567,7 @@ async fn guardian_review_uses_model_catalog_override_when_preferred_review_model
     );
     assert_eq!(
         analytics_result.guardian_model_provider_id.as_deref(),
-        Some(OPENAI_PROVIDER_ID)
+        Some(ANZOTH_PROVIDER_ID)
     );
 
     Ok(())
@@ -1580,7 +1605,7 @@ async fn guardian_review_uses_preferred_review_model_without_model_catalog_overr
     );
     assert_eq!(
         analytics_result.guardian_model_provider_id.as_deref(),
-        Some(OPENAI_PROVIDER_ID)
+        Some(ANZOTH_PROVIDER_ID)
     );
 
     Ok(())
@@ -1618,7 +1643,7 @@ async fn guardian_review_records_missing_auto_review_model_in_analytics_metadata
     );
     assert_eq!(
         analytics_result.guardian_model_provider_id.as_deref(),
-        Some(OPENAI_PROVIDER_ID)
+        Some(ANZOTH_PROVIDER_ID)
     );
 
     Ok(())

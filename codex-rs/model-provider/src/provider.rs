@@ -519,20 +519,13 @@ mod tests {
     }
 
     #[test]
-    fn configured_anzoth_provider_disables_namespace_tools_and_keeps_web_search() {
+    fn configured_anzoth_provider_uses_oauth_default_capabilities() {
         let provider = create_model_provider(
             ModelProviderInfo::create_anzoth_provider(/*base_url*/ None),
             /*auth_manager*/ None,
         );
 
-        assert_eq!(
-            provider.capabilities(),
-            ProviderCapabilities {
-                namespace_tools: false,
-                web_search: true,
-                ..ProviderCapabilities::default()
-            }
-        );
+        assert_eq!(provider.capabilities(), ProviderCapabilities::default());
     }
 
     #[test]
@@ -704,7 +697,7 @@ mod tests {
                     email: Some("user@example.com".to_string()),
                     plan_type: PlanType::Unknown,
                 }),
-                requires_openai_auth: false,
+                requires_openai_auth: true,
             })
         );
     }
@@ -843,7 +836,16 @@ mod tests {
             .map(|model| (model.slug.as_str(), model.display_name.as_str()))
             .collect::<Vec<_>>();
 
-        assert_eq!(models, vec![("Anzoth-Core", "Anzoth-Core"),]);
+        assert_eq!(
+            models,
+            vec![
+                ("openai.gpt-5.6-sol", "GPT-5.6 Sol"),
+                ("openai.gpt-5.6-terra", "GPT-5.6 Terra"),
+                ("openai.gpt-5.6-luna", "GPT-5.6 Luna"),
+                ("openai.gpt-5.5", "GPT-5.5"),
+                ("openai.gpt-5.4", "GPT-5.4"),
+            ]
+        );
 
         let available_models = manager
             .list_models(
@@ -856,7 +858,13 @@ mod tests {
                 .iter()
                 .map(|preset| preset.model.as_str())
                 .collect::<Vec<_>>(),
-            vec!["Anzoth-Core",]
+            vec![
+                "openai.gpt-5.6-sol",
+                "openai.gpt-5.6-terra",
+                "openai.gpt-5.6-luna",
+                "openai.gpt-5.5",
+                "openai.gpt-5.4",
+            ]
         );
 
         let default_model = available_models
@@ -864,7 +872,7 @@ mod tests {
             .find(|preset| preset.is_default)
             .expect("Bedrock catalog should have a default model");
 
-        assert_eq!(default_model.model, "Anzoth-Core");
+        assert_eq!(default_model.model, "openai.gpt-5.6-sol");
     }
 
     #[tokio::test]
@@ -872,7 +880,8 @@ mod tests {
         let configured_model = codex_models_manager::bundled_models_response()
             .expect("bundled models should parse")
             .models
-            .first()
+            .iter()
+            .find(|model| model.slug == "Anzoth-Core")
             .cloned()
             .expect("bundled models should include Anzoth-Core");
         assert!(!configured_model.additional_speed_tiers.is_empty());

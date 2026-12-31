@@ -460,7 +460,10 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_shell_command_policy_
                     "command": "echo hi",
                     "login": false,
                     "workdir": workdir,
-                    "timeout_ms": 1_000_u64,
+                    // This test exercises policy plumbing, not a one-second
+                    // command deadline. Keep a finite bound without making
+                    // Windows CI scheduling latency look like a policy error.
+                    "timeout_ms": 5_000_u64,
                 })
                 .to_string(),
             },

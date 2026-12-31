@@ -125,17 +125,24 @@ impl AuthProvider for HeaderAuthProvider {
 struct AuthManagerAuthProvider {
     auth_manager: Arc<AuthManager>,
     // Startup auth is only the account-scoped identity anchor. Request
-    // headers resolve the current AuthManager state via the active Tokio
-    // runtime when available, or via a temporary current-thread runtime when
-    // called from a non-runtime thread, so the provider follows refreshes
-    // without crossing accounts.
+    // headers resolve refreshed AuthManager state on multithreaded runtimes
+    // or non-runtime threads, and use the latest cached state on a
+    // current-thread runtime, so the provider follows refreshes without
+    // blocking that executor or crossing accounts.
     expected_auth: CodexAuth,
 }
 
 impl AuthManagerAuthProvider {
     fn current_auth(&self) -> Option<CodexAuth> {
         match tokio::runtime::Handle::try_current() {
-            Ok(handle) => tokio::task::block_in_place(|| handle.block_on(self.auth_manager.auth())),
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| handle.block_on(self.auth_manager.auth()))
+            }
+            // Synchronous header construction cannot block the current-thread
+            // executor without panicking. AuthManager keeps its latest loaded
+            // or refreshed identity in this cache; the caller below still
+            // enforces the provider's original account boundary.
+            Ok(_) => self.auth_manager.auth_cached(),
             Err(_) => tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()

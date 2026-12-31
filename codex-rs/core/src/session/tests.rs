@@ -1259,19 +1259,11 @@ async fn get_base_instructions_no_user_content() {
     };
     let test_cases = vec![
         InstructionsTestCase {
-            slug: "gpt-5.4",
+            slug: "Anzoth-Core",
             expects_apply_patch_description: false,
         },
         InstructionsTestCase {
-            slug: "gpt-5.4-mini",
-            expects_apply_patch_description: false,
-        },
-        InstructionsTestCase {
-            slug: "gpt-5.5",
-            expects_apply_patch_description: false,
-        },
-        InstructionsTestCase {
-            slug: "gpt-5.2",
+            slug: "Anzoth-Coder",
             expects_apply_patch_description: false,
         },
     ];
@@ -3998,19 +3990,19 @@ async fn turn_context_with_model_updates_model_fields() {
     let (session, mut turn_context) = make_session_and_context().await;
     turn_context.reasoning_effort = Some(ReasoningEffortConfig::Minimal);
     let updated = turn_context
-        .with_model("gpt-5.4".to_string(), &session.services.models_manager)
+        .with_model("Anzoth-Core".to_string(), &session.services.models_manager)
         .await;
     let expected_model_info = session
         .services
         .models_manager
         .get_model_info(
-            "gpt-5.4",
+            "Anzoth-Core",
             &updated.config.as_ref().to_models_manager_config(),
         )
         .await;
 
-    assert_eq!(updated.config.model.as_deref(), Some("gpt-5.4"));
-    assert_eq!(updated.collaboration_mode().model(), "gpt-5.4");
+    assert_eq!(updated.config.model.as_deref(), Some("Anzoth-Core"));
+    assert_eq!(updated.collaboration_mode().model(), "Anzoth-Core");
     assert_eq!(updated.model_info, expected_model_info);
     assert_eq!(
         updated.reasoning_effort,
@@ -8936,9 +8928,10 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
         .await;
 
     let history = session.clone_history().await;
-    let mut expected_history = vec![compacted_summary];
-    let initial_context = build_initial_context(&session, &turn_context).await;
-    expected_history.extend(initial_context);
+    let mut expected_history = build_initial_context(&session, &turn_context).await;
+    // Reconstructed developer context is prepended before the retained summary
+    // so the full context is active before any compacted conversation content.
+    expected_history.push(compacted_summary);
     assert_eq!(history.raw_items().to_vec(), expected_history);
 }
 

@@ -2005,6 +2005,7 @@ fn constrain_mcp_servers(
 
 fn apply_requirement_constrained_value<T>(
     field_name: &'static str,
+    value_label: &'static str,
     configured_value: T,
     constrained_value: &mut ConstrainedWithSource<T>,
     startup_warnings: &mut Vec<String>,
@@ -2017,11 +2018,12 @@ where
         tracing::warn!(
             error = %err,
             ?fallback_value,
+            value_label,
             requirement_source = ?constrained_value.source,
-            "configured value is disallowed by requirements; falling back to required value for {field_name}"
+            "value is disallowed by requirements; falling back to required value for {field_name}"
         );
         let message = format!(
-            "Configured value for `{field_name}` is disallowed by requirements; falling back to required value {fallback_value:?}. Details: {err}"
+            "{value_label} for `{field_name}` is disallowed by requirements; falling back to required value {fallback_value:?}. Details: {err}"
         );
         startup_warnings.push(message);
 
@@ -3200,6 +3202,7 @@ impl Config {
         });
         apply_requirement_constrained_value(
             "windows.sandbox",
+            "Configured value",
             selected_windows_sandbox_mode,
             &mut constrained_windows_sandbox_mode,
             &mut startup_warnings,
@@ -3800,6 +3803,7 @@ impl Config {
         let original_permission_profile = permission_profile.clone();
         apply_requirement_constrained_value(
             "approval_policy",
+            "Configured value",
             approval_policy,
             &mut constrained_approval_policy,
             &mut startup_warnings,
@@ -3823,12 +3827,14 @@ impl Config {
         }
         apply_requirement_constrained_value(
             "approvals_reviewer",
+            "Configured value",
             approvals_reviewer,
             &mut constrained_approvals_reviewer,
             &mut startup_warnings,
         )?;
         let permission_profile_was_constrained = apply_requirement_constrained_value(
             "permission_profile",
+            "Configured value",
             permission_profile,
             &mut constrained_permission_profile,
             &mut startup_warnings,
@@ -3852,6 +3858,11 @@ impl Config {
         }
         apply_requirement_constrained_value(
             "web_search_mode",
+            if cfg.web_search.is_some() {
+                "Configured value"
+            } else {
+                "Default value"
+            },
             web_search_mode,
             &mut constrained_web_search_mode,
             &mut startup_warnings,

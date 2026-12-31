@@ -9040,9 +9040,9 @@ async fn fast_default_opt_out_notice_config_is_respected() -> std::io::Result<()
     Ok(())
 }
 
-#[tokio::test]
-async fn test_requirements_web_search_mode_allowlist_does_not_warn_when_unset() -> anyhow::Result<()>
-{
+async fn load_config_with_web_search_mode_requirement(
+    web_search_mode: Option<WebSearchMode>,
+) -> anyhow::Result<Config> {
     let fixture = create_test_fixture()?;
 
     let requirements_toml = codex_config::ConfigRequirementsToml {
@@ -9097,9 +9097,11 @@ async fn test_requirements_web_search_mode_allowlist_does_not_warn_when_unset() 
         codex_config::ConfigLayerStack::new(Vec::new(), requirements, requirements_toml)
             .expect("config layer stack");
 
+    let mut cfg = fixture.cfg.clone();
+    cfg.web_search = web_search_mode;
     let config = Config::load_config_with_layer_stack(
         LOCAL_FS.as_ref(),
-        fixture.cfg.clone(),
+        cfg,
         ConfigOverrides {
             cwd: Some(fixture.cwd_path()),
             ..Default::default()
@@ -9108,6 +9110,28 @@ async fn test_requirements_web_search_mode_allowlist_does_not_warn_when_unset() 
         config_layer_stack,
     )
     .await?;
+    Ok(config)
+}
+
+#[tokio::test]
+async fn test_requirements_web_search_mode_unset_is_reported_as_default() -> anyhow::Result<()> {
+    let config = load_config_with_web_search_mode_requirement(None).await?;
+
+    assert_eq!(config.web_search_mode.value(), WebSearchMode::Cached);
+    assert!(config.startup_warnings.iter().any(|warning| {
+        warning.contains("Default value for `web_search_mode` is disallowed")
+    }));
+    assert!(!config.startup_warnings.iter().any(|warning| {
+        warning.contains("Configured value for `web_search_mode`")
+    }));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_requirements_web_search_mode_allowed_explicit_value_does_not_warn()
+-> anyhow::Result<()> {
+    let config = load_config_with_web_search_mode_requirement(Some(WebSearchMode::Cached)).await?;
 
     assert!(
         !config
@@ -9117,6 +9141,19 @@ async fn test_requirements_web_search_mode_allowlist_does_not_warn_when_unset() 
         "{:?}",
         config.startup_warnings
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_requirements_web_search_mode_disallowed_explicit_value_falls_back()
+-> anyhow::Result<()> {
+    let config = load_config_with_web_search_mode_requirement(Some(WebSearchMode::Live)).await?;
+
+    assert_eq!(config.web_search_mode.value(), WebSearchMode::Cached);
+    assert!(config.startup_warnings.iter().any(|warning| {
+        warning.contains("Configured value for `web_search_mode` is disallowed")
+    }));
 
     Ok(())
 }

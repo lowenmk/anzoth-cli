@@ -1,9 +1,10 @@
+use std::sync::OnceLock;
+
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_4_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_5_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_6_LUNA_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_6_SOL_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_6_TERRA_MODEL_ID;
-use codex_models_manager::bundled_models_response;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
@@ -107,12 +108,17 @@ fn gpt_5_6_bedrock_model(
 }
 
 fn bundled_openai_model(slug: &str) -> ModelInfo {
-    bundled_models_response()
-        .unwrap_or_else(|err| panic!("bundled models.json should parse: {err}"))
+    static BEDROCK_MODEL_TEMPLATES: OnceLock<ModelsResponse> = OnceLock::new();
+    BEDROCK_MODEL_TEMPLATES
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("model_templates.json"))
+                .unwrap_or_else(|err| panic!("Bedrock model templates should parse: {err}"))
+        })
         .models
-        .into_iter()
+        .iter()
         .find(|model| model.slug == slug)
-        .unwrap_or_else(|| panic!("bundled models.json should include {slug}"))
+        .cloned()
+        .unwrap_or_else(|| panic!("Bedrock model templates should include {slug}"))
 }
 
 #[cfg(test)]

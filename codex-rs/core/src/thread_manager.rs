@@ -403,6 +403,19 @@ impl ThreadManager {
         manager
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_models_manager_for_tests(
+        auth: CodexAuth,
+        provider: ModelProviderInfo,
+        models_manager: SharedModelsManager,
+    ) -> Self {
+        let mut manager = Self::with_models_provider_for_tests(auth, provider);
+        Arc::get_mut(&mut manager.state)
+            .expect("test thread manager state should be unique")
+            .models_manager = models_manager;
+        manager
+    }
+
     /// Construct with a dummy AuthManager containing the provided CodexAuth and codex home.
     /// Used for integration tests: should not be used by ordinary business logic.
     pub(crate) fn with_models_provider_and_home_for_tests(
